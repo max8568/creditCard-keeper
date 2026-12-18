@@ -1,0 +1,17 @@
+.venv/
+node_modules/
+dist/
+data/
+artifacts/
+.env*
+*.sqlite*
+__pycache__/
+.pytest_cache/
+*.log
+*.png
+*.tsbuildinfo
+.ruff_cache/
+.runtime/
+
+# Local design previews include a snapshot of personal settings and activity.
+/docs/design-concepts/

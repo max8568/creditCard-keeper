@@ -1,0 +1,1 @@
+{"name":"creditcard-keeper","private":true,"scripts":{"build":"tsc --noEmit && vite build","format":"prettier --write \"**/*.{tsx,css}\""},"dependencies":{"lucide-react":"^0.577.0","react":"^19","react-dom":"^19"},"devDependencies":{"@types/react":"^19","@types/react-dom":"^19","prettier":"^3","typescript":"^5","vite":"^7"}}

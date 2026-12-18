@@ -1,0 +1,16 @@
+fastapi
+uvicorn
+SQLAlchemy>=2
+python-telegram-bot>=22,<23
+apscheduler>=3.11,<4
+tzdata
+httpx
+beautifulsoup4
+playwright
+pymupdf
+python-multipart
+pytest
+python-dateutil
+rapidocr-onnxruntime
+ruff
+pywin32; sys_platform == 'win32'
