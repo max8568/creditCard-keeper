@@ -1174,7 +1174,7 @@ function App() {
                   key={m}
                   aria-pressed={focus === m}
                   onClick={() => {
-                    Fo(m);
+                    Fo(focus === m ? "" : m);
                     if (!matrix) search();
                   }}
                 >

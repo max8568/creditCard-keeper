@@ -70,7 +70,8 @@ def check():
                     assert page.locator('select[aria-label="優惠類型"]').count() == 0
                     chips = page.locator("main .chips button")
                     assert chips.count() == 12
-                    chips.filter(has_text="蝦皮").first.click()
+                    shopee = chips.filter(has_text="蝦皮").first
+                    shopee.click()
                     page.locator(
                         "h3", has_text="切換方案後 · 各通路淨回饋率"
                     ).wait_for()
@@ -80,6 +81,11 @@ def check():
                         assert h.inner_text().startswith("蝦皮 · NT$ 3,000")
                     assert page.locator("th.hl").first.inner_text().startswith("蝦皮")
                     page.screenshot(path=SCREENSHOTS / f"compare-{scheme}.png")
+                    shopee.click()
+                    assert not page.locator("main .chips [aria-pressed=true]").count()
+                    assert not page.locator("th.hl, td.hl").count()
+                    assert not page.locator("h3", has_text="排名").count()
+                    assert page.locator("h3", has_text="各通路淨回饋率").count() == 3
                     assert page.get_by_label("付款方式").count() == 0
                     assert chips.count() == 12
                 if i == 3:
