@@ -7,6 +7,36 @@ from playwright.sync_api import sync_playwright
 SCREENSHOTS = Path(__file__).resolve().parents[1] / "artifacts" / "screenshots"
 
 
+def check_offer_dates(page):
+    page.get_by_role("button", name="新增優惠").click()
+    dialog = page.get_by_role("dialog")
+    state = dialog.get_by_label("審核狀態")
+    start = dialog.get_by_label("開始日期")
+    end = dialog.get_by_label("截止日期")
+    warning = dialog.get_by_role("alert")
+    save = dialog.get_by_role("button", name="儲存")
+    start.fill("")
+    end.fill("")
+    assert not warning.count() and save.is_enabled()
+    state.select_option(label="已確認")
+    assert "開始日期和截止日期" in warning.inner_text()
+    save.click()
+    assert start.evaluate("e => e === document.activeElement")
+    start.fill("2026-07-01")
+    assert "截止日期" in warning.inner_text() and "開始日期" not in warning.inner_text()
+    save.click()
+    assert end.evaluate("e => e === document.activeElement")
+    end.fill("2026-06-30")
+    assert "截止日期不能早於開始日期" in warning.inner_text()
+    end.fill("2026-07-01")
+    assert not warning.count()
+    start.fill("")
+    assert "開始日期" in warning.inner_text() and "截止日期" not in warning.inner_text()
+    state.select_option(label="待確認")
+    assert not warning.count() and save.is_enabled()
+    page.keyboard.press("Escape")
+
+
 def check():
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     errors = []
@@ -127,7 +157,31 @@ def check():
                     page.get_by_role("button", name="編輯").first.click()
                     page.get_by_role("dialog").wait_for()
                     page.keyboard.press("Escape")
+                    # 按卡片的「N 筆優惠」，優惠頁的信用卡選單會選好這張卡。
+                    cube = page.locator("tbody tr", has_text="國泰 CUBE").first
+                    cube.locator(".discovery button").first.click()
+                    pick = page.get_by_label("信用卡")
+                    pick.wait_for()
+                    assert (
+                        pick.evaluate("e => e.selectedOptions[0].text") == "國泰 CUBE"
+                    )
+                    assert page.get_by_label("搜尋").input_value() == ""
+                    listed = page.locator("tbody tr").all_inner_texts()
+                    assert listed and all("國泰 CUBE" in r for r in listed), listed
+                    page.go_back()
+                    page.get_by_role("button", name="編輯").first.wait_for()
                 if i == 5:
+                    rows = page.locator("tbody tr")
+                    total = rows.count()
+                    page.get_by_label("信用卡").select_option(label="國泰 CUBE")
+                    page.wait_for_function(
+                        f"document.querySelectorAll('tbody tr').length<{total}"
+                    )
+                    cube = rows.all_inner_texts()
+                    assert cube and all("國泰 CUBE" in r for r in cube), cube
+                    page.get_by_label("信用卡").select_option(label="全部信用卡")
+                    assert rows.count() == total
+                    check_offer_dates(page)
                     page.get_by_role("button", name="檢視").first.click()
                     page.get_by_role("dialog").wait_for()
                     page.keyboard.press("Escape")

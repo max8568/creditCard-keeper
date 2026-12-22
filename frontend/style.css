@@ -695,6 +695,13 @@ footer {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.fields input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+#offer-date-error {
+  margin: 0;
+  color: var(--warn-ink);
+}
 .fields .tick {
   display: flex;
   gap: 7px;

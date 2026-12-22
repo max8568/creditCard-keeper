@@ -121,7 +121,13 @@ async def protect(request, call_next):
 
 @api.exception_handler(RequestValidationError)
 async def bad_input(req, e):
-    return JSONResponse({"detail": "欄位錯誤 " + e.errors()[0]["msg"][:160]}, 422)
+    error = e.errors()[0]
+    message = error["msg"]
+    if error["type"] == "value_error":
+        message = message.removeprefix("Value error, ")
+    else:
+        message = "欄位錯誤 " + message
+    return JSONResponse({"detail": message[:160]}, 422)
 
 
 @api.exception_handler(ValueError)

@@ -109,7 +109,12 @@ class Offer(Model):
         if self.floor and self.rounded:
             raise ValueError("兩種取整方式只能選一個")
         if self.state == "已確認" and not (self.start and self.end):
-            raise ValueError("核對官方條款後，請補齊活動起訖日期")
+            missing = "和".join(
+                label
+                for value, label in [(self.start, "開始日期"), (self.end, "截止日期")]
+                if not value
+            )
+            raise ValueError(f"請依官方條款填寫{missing}，或先儲存為「待確認」。")
         if self.state == "已確認" and (
             self.origin == "Cardli" or self.id.startswith("auto-")
         ):
@@ -121,7 +126,7 @@ class Offer(Model):
         first = date.fromisoformat(self.start) if self.start else None
         last = date.fromisoformat(self.end) if self.end else None
         if first and last and first > last:
-            raise ValueError("日期範圍錯誤")
+            raise ValueError("截止日期不能早於開始日期。")
         if self.source and not re.match(r"https://[^/\s]+", self.source):
             raise ValueError("僅接受 HTTPS")
         if self.state == "已確認" and not (

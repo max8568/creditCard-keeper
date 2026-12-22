@@ -170,6 +170,7 @@ function App() {
     [menu, U] = use(false),
     [filter, F] = use(""),
     [tag, T] = use(""),
+    [cardId, Ci] = use(""),
     [result, R] = use<any>(),
     [analysis, Y] = use<any>(),
     [matrix, V] = use<any>(),
@@ -201,6 +202,7 @@ function App() {
       [fk]: typeof v === "function" ? v(all[fk]) : v,
     }));
   const timer = useRef<any>(null);
+  const invalidDate = useRef<HTMLInputElement>(null);
   const toast = (m) => {
     A(m);
     clearTimeout(timer.current);
@@ -229,10 +231,11 @@ function App() {
     work(load);
     const h = () => {
       P(Math.max(0, pages.indexOf(decodeURIComponent(location.hash.slice(1)))));
-      F(nextCard.current);
-      nextCard.current = "";
+      F("");
       T(nextTag.current);
       nextTag.current = "";
+      Ci(nextCard.current);
+      nextCard.current = "";
       U(false);
       window.scrollTo(0, 0);
     };
@@ -1050,7 +1053,7 @@ function App() {
     return (
       <div className="discovery">
         {action(count ? count + " 筆待確認" : list.length + " 筆優惠", () => {
-          nextCard.current = c.name;
+          nextCard.current = c.id;
           go(count ? 6 : 5);
         })}
         {job?.state === "choose"
@@ -1328,6 +1331,21 @@ function App() {
                   <option key={t}>{t}</option>
                 ))}
               </select>
+              <select
+                aria-label="信用卡"
+                value={cardId}
+                onChange={(e) => Ci(e.target.value)}
+              >
+                <option value="">全部信用卡</option>
+                {/* 照卡名的筆畫排序，同一家銀行的卡會排在一起。 */}
+                {[...cards]
+                  .sort((a, b) => a.name.localeCompare(b.name, "zh-TW"))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
               <button onClick={() => edit("import", { text: "" }, "匯入條款")}>
                 <FileUp />
                 匯入
@@ -1350,6 +1368,9 @@ function App() {
                 .filter(
                   (o) =>
                     matches({ ...o, card: group(o.group) }) &&
+                    // 同一個 group 的卡共用優惠，選其中一張就列出整組的優惠。
+                    (!cardId ||
+                      o.group === cards.find((c) => c.id == cardId)?.group) &&
                     (!tag ||
                       tag == o.status ||
                       (tag == "需登錄" && o.reg) ||
@@ -1545,6 +1566,16 @@ function App() {
   function panel() {
     if (!dialog) return null;
     const { kind: k, row: r, title } = dialog;
+    const confirming = k === "offers" && r.state === "已確認";
+    const dates = { start: "開始日期", end: "截止日期" };
+    const missing = Object.keys(dates).filter((key) => confirming && !r[key]);
+    const reversed = k === "offers" && r.start && r.end && r.start > r.end;
+    const invalidDates = reversed ? ["end"] : missing;
+    const dateError = reversed
+      ? "截止日期不能早於開始日期。"
+      : missing.length
+        ? `請依官方條款填寫${missing.map((key) => dates[key]).join("和")}，或先儲存為「待確認」。`
+        : "";
     const bankUrl =
       k === "offers" &&
       cards
@@ -1597,6 +1628,12 @@ function App() {
           <input
             type={type}
             step={type == "number" ? "any" : undefined}
+            required={type === "date" && confirming}
+            ref={key === invalidDates[0] ? invalidDate : null}
+            aria-invalid={invalidDates.includes(key) || undefined}
+            aria-describedby={
+              invalidDates.includes(key) ? "offer-date-error" : undefined
+            }
             value={r[key] ?? ""}
             placeholder={hint}
             onChange={(e) =>
@@ -1755,11 +1792,17 @@ function App() {
                 )}
                 {input("group", "信用卡", [["unknown", "請選擇"], ...groups])}
                 {input("state", "審核狀態", ["待確認", "已確認", "停用"])}
+                {Object.entries(dates).map(([key, name]) =>
+                  input(key, name, "date"),
+                )}
+                {dateError && (
+                  <p id="offer-date-error" role="alert">
+                    {dateError}
+                  </p>
+                )}
                 {Object.entries(fields).map(([k, v]) => input(k, v))}
                 {input("area", "交易地", ["不限", "國內", "海外"])}
                 {Object.entries(numbers).map(([k, v]) => input(k, v, "number"))}
-                {input("start", "開始日期", "date")}
-                {input("end", "截止日期", "date")}
                 {input("reg", "需事先登錄", "checkbox")}
                 {input("personal", "個人專屬，排除自動更新", "checkbox")}
                 {input(
@@ -1912,7 +1955,9 @@ function App() {
                     ? work(async () =>
                         field("rows", await api("preview", { text: r.text })),
                       )
-                    : save(k, r)
+                    : dateError
+                      ? invalidDate.current?.focus()
+                      : save(k, r)
                 }
               >
                 {k == "import"

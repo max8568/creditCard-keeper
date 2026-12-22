@@ -67,7 +67,19 @@ def test_web_and_review(db):
             )
             assert base.merchant == "*" and not base.end
             row = {**base.model_dump(), "state": "已確認"}
-            assert (await client.post("/api/offers", json=row)).status_code == 422
+            for start, end, fields in [
+                ("", "", "開始日期和截止日期"),
+                ("", "2099-12-31", "開始日期"),
+                ("2025-01-01", "", "截止日期"),
+            ]:
+                missing = await client.post(
+                    "/api/offers", json={**row, "start": start, "end": end}
+                )
+                assert missing.status_code == 422
+                assert missing.json()["detail"] == (
+                    f"請依官方條款填寫{fields}，或先儲存為「待確認」。"
+                )
+            assert db.get("offers", base.id)["state"] == "待確認"
             row.update(start="2025-01-01", end="2099-12-31", origin="")
             assert (await client.post("/api/offers", json=row)).status_code == 422
             row.update(
