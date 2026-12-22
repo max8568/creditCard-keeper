@@ -14,6 +14,8 @@ from bs4 import BeautifulSoup
 from .catalog import BANKS, CUBE_EATS, CUBE_LIST, EXTRA, RICH
 from .model import TZ, clean, store
 
+BLOCKED = "網站擋下程式讀取"
+
 
 def public(url):
     u = urlsplit(url)
@@ -40,6 +42,9 @@ def fetch(url):
                 if r.is_redirect:
                     url = urljoin(url, r.headers["location"])
                     continue
+                # Some banks answer automated reads with 202 and a challenge page.
+                if r.status_code in (202, 403):
+                    raise ValueError(BLOCKED)
                 r.raise_for_status()
                 buf = bytearray()
                 for chunk in r.iter_bytes():
@@ -90,6 +95,8 @@ def webpage(url, dynamic=False):
     for el in soup.select("script,style,footer,nav,header,noscript,svg"):
         el.decompose()
     body = clean(re.sub(r"\s+", " ", soup.get_text(" ", strip=True)))[:180000]
+    if body.startswith("Block..."):  # E.SUN sends its refusal with status 200
+        raise ValueError(BLOCKED)
     if url in (CUBE_LIST, CUBE_EATS) and not all(
         term in body for term in ("樂饗購", "Uber Eats", "Level 2")
     ):

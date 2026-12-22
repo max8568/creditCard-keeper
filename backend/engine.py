@@ -70,7 +70,9 @@ def status(o, t):
         return "已到期"
     if o.state == "待確認":
         return o.state
-    if not o.personal and t - datetime.fromisoformat(o.verified) > timedelta(hours=72):
+    # A person's own check lasts longer because nothing re-reads an unreachable page.
+    limit = timedelta(days=30) if o.manual else timedelta(hours=72)
+    if not o.personal and t - datetime.fromisoformat(o.verified) > limit:
         return "待確認"
     if o.start > t.date().isoformat():
         return "尚未開始"

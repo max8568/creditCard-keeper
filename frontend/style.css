@@ -695,6 +695,9 @@ footer {
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.fields > .wide {
+  min-width: 0;
+}
 .fields input[aria-invalid="true"] {
   border-color: var(--warn);
 }

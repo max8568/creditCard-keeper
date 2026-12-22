@@ -2,10 +2,11 @@ import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace as Obj
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import bot, collect, extract, server
+from backend import bot, collect, extract, server, sources
 from backend.catalog import BANKS, IDS, MERCHANTS, seed
 from backend.engine import identify, quote, status
 from backend.extract import parse
@@ -102,6 +103,15 @@ def test_time():
     assert status(rule(end="2026-12-17"), T) == "已到期"
     assert status(rule(start="2026-12-19"), T) == "尚未開始"
     assert status(rule(state="待確認"), T) == "待確認"
+
+
+def test_manual_time():
+    o = rule(manual=True, end="2027-01-10")
+    assert status(o, T + timedelta(days=20)) == "已確認"
+    assert status(o, T + timedelta(days=24)) == "已到期"
+    o = rule(manual=True, end="2027-12-31")
+    assert status(o, T + timedelta(days=30)) == "已確認"
+    assert status(o, T + timedelta(days=31)) == "待確認"
 
 
 def test_cube_dining_level_two(db):
@@ -265,6 +275,141 @@ def test_refresh(db, monkeypatch):
     monkeypatch.setattr(collect, "read_source", fail)
     assert asyncio.run(collect.refresh("momo"))
     assert len(attempts) == 4
+
+
+MOMO_PAGE = "momo 購物網回饋 3%。店外一般消費回饋 1%。消費活動至 2026/12/31。" * 5
+
+
+def read_twice(db, monkeypatch, before, after):
+    pages = iter([before, after])
+    monkeypatch.setattr(collect, "webpage", lambda *args: next(pages))
+    collect.read_source(Source(**db.get("sources", "momo")))
+    return collect.read_source(Source(**db.get("sources", "momo")))
+
+
+@pytest.mark.parametrize(
+    "old, new, states",
+    [
+        # 只改文案，回饋率和截止日都沒動。
+        ("momo 購物網回饋", "momo 購物網刷卡享回饋", ("已確認", "已確認")),
+        # 其他段落也有 1%，仍要發現這裡少了一處。
+        ("店外一般消費回饋 1%", "店外一般消費回饋 0.5%", ("已確認", "待確認")),
+        ("2026/12/31", "2026/11/30", ("待確認", "待確認")),
+    ],
+)
+def test_page_change_reopens_only_affected_offers(db, monkeypatch, old, new, states):
+    count = -1 if old.startswith("2026") else 1
+    notes = read_twice(db, monkeypatch, MOMO_PAGE, MOMO_PAGE.replace(old, new, count))
+    assert tuple(db.get("offers", i)["state"] for i in ("rule16", "rule17")) == states
+    assert ("維持已確認" in notes[0]) == ("待確認" not in states)
+
+
+def test_page_change_checks_fixed_amount(db, monkeypatch):
+    db.put("offers", rule("momo", id="gift", rate=0, fixed=1500, source=BANKS[8]))
+    page = MOMO_PAGE + "滿額回饋 1,500 mo幣。"
+    read_twice(db, monkeypatch, page, page.replace("1,500", "1,000"))
+    assert db.get("offers", "gift")["state"] == "待確認"
+    assert db.get("offers", "rule16")["state"] == "已確認"
+
+
+def test_unchanged_page_refreshes_rows_saved_before_a_field_existed(db, monkeypatch):
+    row = db.get("offers", "rule16")
+    del row["floor"]
+    db.put("offers", row)
+    read_twice(db, monkeypatch, MOMO_PAGE, MOMO_PAGE)
+    assert db.get("offers", "rule16")["verified"] > row["verified"]
+
+
+def test_ai_repeat_keeps_confirmed_offer(db, monkeypatch):
+    db.put("settings", Settings(ai=True))
+    o = Offer(**db.get("offers", "rule16"))
+    monkeypatch.setattr(
+        collect, "parse", lambda *a: [o.model_copy(update={"state": "待確認"})]
+    )
+    read_twice(db, monkeypatch, MOMO_PAGE, "全新版面。" + MOMO_PAGE)
+    assert db.get("offers", "rule16")["state"] == "已確認"
+
+
+def test_manual_confirmation_lasts_until_page_is_read(db, monkeypatch):
+    monkeypatch.setattr(server.discovery, "enqueue", lambda *args: None)
+    client = TestClient(server.api, headers={"x-keeper": "local"})
+    row = {**db.get("offers", "rule16"), "state": "已確認"}
+    assert client.post("/api/offers", json=row).status_code == 200
+    saved = Offer(**db.get("offers", "rule16"))
+    later = datetime.fromisoformat(saved.verified) + timedelta(days=5)
+    assert status(saved, later) == "已確認"
+    # 官網讀得到之後，恢復每天自動核對的 72 小時期限。
+    read_twice(db, monkeypatch, MOMO_PAGE, MOMO_PAGE)
+    assert status(Offer(**db.get("offers", "rule16")), later) == "待確認"
+
+
+@pytest.mark.parametrize(
+    "status_code, html, blocked",
+    [
+        (403, "", True),
+        (202, "<script>challenge()</script>", True),
+        (200, "<h1>Block...</h1><p>很抱歉，您所連結的這個網頁不存在</p>", True),
+        (200, "<p>消費回饋 3%</p>", False),
+    ],
+)
+def test_blocked_page_is_recognized(monkeypatch, status_code, html, blocked):
+    monkeypatch.setattr(sources, "public", lambda url: None)
+    transport = httpx.MockTransport(lambda _: httpx.Response(status_code, html=html))
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=transport))
+    if blocked:
+        with pytest.raises(ValueError, match=sources.BLOCKED):
+            sources.webpage("https://example.org")
+    else:
+        assert sources.webpage("https://example.org") == "消費回饋 3%"
+
+
+def test_blocked_source_is_not_retried(db, monkeypatch):
+    reads, waits, messages = [], [], []
+
+    def page(url, dynamic):
+        reads.append(url)
+        if url == BANKS[8]:
+            raise ValueError(sources.BLOCKED)
+        raise TimeoutError
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    async def send(text):
+        messages.append(text)
+
+    monkeypatch.setattr(collect, "webpage", page)
+    monkeypatch.setattr(collect, "forex", lambda: None)
+    monkeypatch.setattr(collect.asyncio, "sleep", sleep)
+    asyncio.run(collect.refresh(send=send))
+    assert reads.count(BANKS[8]) == 1 and reads.count(BANKS[0]) == 4
+    assert "富邦 momo 更新失敗 · " + sources.BLOCKED in messages[0]
+
+
+def test_confirm_whole_page(db, monkeypatch):
+    monkeypatch.setattr(server.discovery, "enqueue", lambda *args: None)
+    client = TestClient(server.api, headers={"x-keeper": "local"})
+    today = server.now()
+    old = (today - timedelta(days=40)).isoformat()
+    ends = {"end": "2099-12-31", "source": BANKS[8], "verified": old}
+    for o in [
+        rule("momo", id="stale", **ends),
+        rule("momo", id="changed", **{**ends, "state": "待確認"}),
+        rule("momo", id="mine", personal=True, **ends),
+        rule("momo", id="over", **{**ends, "end": "2020-12-31", "start": "2020-01-01"}),
+        rule("momo", id="elsewhere", **{**ends, "source": BANKS[0]}),
+    ]:
+        db.put("offers", o)
+    for key in ("rule16", "rule17"):
+        db.put("offers", {**db.get("offers", key), "state": "停用"})
+    before = {o.id: o for o in db.offers()}
+    res = client.post("/api/sources/momo/confirm", json={})
+    assert res.status_code == 200 and res.json() == 1
+    after = {o.id: o for o in db.offers()}
+    assert {i for i in after if after[i] != before[i]} == {"stale"}
+    assert status(after["stale"], today + timedelta(days=29)) == "已確認"
+    assert client.post("/api/sources/none/confirm", json={}).status_code == 400
 
 
 def test_schedule(db):

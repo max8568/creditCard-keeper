@@ -183,6 +183,27 @@ def test_backfill_and_daily(db, monkeypatch):
     assert collect.read_source(src) == []
 
 
+def test_confirmed_offer_is_not_imported_again(db, monkeypatch):
+    base = "<article><span>國內外一般消費 1%</span><span>1%</span></article>"
+    page = PRODUCT.replace(base, base.replace("國內外", "大大：國內外") + base)
+    monkeypatch.setattr(d, "fetch", lambda _: page.encode())
+    card = db.savecard(Card(name="中信 LOL"))
+    entry = {"bank": "中國信託", "name": "英雄聯盟信用卡", "slug": "ctbc_lol"}
+    job = d.lookup(db, {"id": card["id"], "name": card["name"], "entry": entry})
+    assert len(db.offers()) == 2
+    # 確認時依規定補上日期、單位，並換成官方網址。
+    o = next(o for o in db.offers() if o.title.startswith("大大"))
+    confirmed = {"state": "已確認", "unit": "現金", "source": d.LOL}
+    dates = {"start": "2026-07-01", "end": "2099-12-31"}
+    db.put("offers", Offer(**{**o.model_dump(), **confirmed, **dates}))
+    src = Source(**db.get("sources", job["source"]))
+    assert collect.read_source(src) == []
+    assert len(db.offers()) == 2
+    # 比較網站列出新的截止日，仍視為新一期活動。
+    page = page.replace("2099-12-31", "2100-12-31")
+    assert "新增 1 筆" in collect.read_source(src)[0]
+
+
 def test_no_source_recovery(db, monkeypatch):
     card = db.savecard(Card(name="中信 LOL"))
 

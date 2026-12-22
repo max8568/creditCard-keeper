@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from datetime import timedelta
 
@@ -8,7 +9,31 @@ from . import discovery
 from .engine import quote, status
 from .extract import parse
 from .model import Offer, Source, now, stamp, store
-from .sources import forex, signature, webpage
+from .sources import BLOCKED, forex, signature, webpage
+
+
+def unedited(o):
+    """Compare as models, since rows saved before a field existed lack its key."""
+    row = store.get("offers", o.id)
+    return row is not None and Offer(**row) == o
+
+
+def still_stated(o, old, new):
+    """Whether a changed page still gives the reward and end date already confirmed."""
+    old, new = old.replace(",", ""), new.replace(",", "")
+    for value, after in [
+        (o.rate, r"(?:\.0+)?\s*[%％]"),
+        (o.fixed, r"(?!\d|\.\d|\s*[%％])"),
+    ]:
+        # Other offers often share the number, so one lost mention counts as a change.
+        reward = rf"(?<![\d.]){re.escape(f'{value:g}')}{after}"
+        if value and not (
+            0 < len(re.findall(reward, old)) <= len(re.findall(reward, new))
+        ):
+            return False
+    y, m, d = map(int, o.end.split("-"))
+    end = rf"(?<!\d)(?:{y}|{y - 1911})\s*[-/.年]\s*0?{m}\s*[-/.月]\s*0?{d}(?!\d)"
+    return bool(re.search(end, new)) or not re.search(end, old)
 
 
 def read_source(s):
@@ -35,13 +60,20 @@ def read_source(s):
         ):
             store.put("drafts", {"id": s.id, "body": body, "hash": h})
             if changed:
-                for o in affected:
-                    if store.get("offers", o.id) != o.model_dump():
-                        continue
-                    if o.state == "已確認":
-                        o.state = "待確認"
-                        store.put("offers", o, "原始條款異動，重新核對")
-                notices.append(s.name + " 條款有變更，請核對")
+                before = (store.get("evidence", s.digest) or {}).get("body", "")
+                confirmed = [o for o in affected if o.state == "已確認" and unedited(o)]
+                moved = [o for o in confirmed if not still_stated(o, before, body)]
+                for o in moved:
+                    o.state = "待確認"
+                    store.put("offers", o, "原始條款異動，重新核對")
+                notices.append(
+                    s.name
+                    + (
+                        " 網頁文字有變更，回饋率和截止日都還在，維持已確認"
+                        if confirmed and not moved
+                        else " 條款有變更，請核對"
+                    )
+                )
             if store.settings().ai:
                 found = parse(body, s.url, False)
                 for o in found:
@@ -54,9 +86,12 @@ def read_source(s):
                         None,
                     )
                     if old:
-                        if (
-                            old.state == "停用"
-                            or store.get("offers", old.id) != old.model_dump()
+                        if old.state == "停用" or not unedited(old):
+                            continue
+                        if old.state == "已確認" and (o.rate, o.fixed, o.end) == (
+                            old.rate,
+                            old.fixed,
+                            old.end,
                         ):
                             continue
                         o.id = old.id
@@ -69,10 +104,11 @@ def read_source(s):
                     store.put("offers", o, "來源解析")
                     notices.append(o.title + " · " + o.state)
                 store.put("parsed", {"id": h})
-        if not changed and s.digest:
+        if s.digest:
             for o in affected:
-                if o.state == "已確認" and store.get("offers", o.id) == o.model_dump():
+                if o.state == "已確認" and unedited(o):
                     o.verified = stamp()
+                    o.manual = False
                     store.put("offers", o)
         s.digest = h
         s.checked = stamp()
@@ -142,6 +178,7 @@ async def refresh(source="", send=None, retries=3):
                 if result and result["state"] in {"done", "choose"}:
                     notes.append(result["name"] + " · " + result["message"])
         needfx = not source
+        blocked = []
         for attempt in range(retries + 1):
             if attempt:
                 await asyncio.sleep(600)
@@ -156,11 +193,11 @@ async def refresh(source="", send=None, retries=3):
                 try:
                     notes.extend(await asyncio.to_thread(read_source, s))
                 except Exception:  # noqa: BLE001 - read_source logged the failure; isolate each source
-                    failed.append(s)
+                    (blocked if s.error == BLOCKED else failed).append(s)
             todo = failed
             if not todo and not needfx:
                 break
-        notes.extend(x.name + " 更新失敗 · " + x.error for x in todo)
+        notes.extend(x.name + " 更新失敗 · " + x.error for x in blocked + todo)
         if needfx:
             notes.append("匯率更新失敗")
         if not source:

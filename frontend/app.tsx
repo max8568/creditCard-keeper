@@ -301,9 +301,36 @@ function App() {
       o.source.split("?")[0] ===
         "https://www.dbs.com.tw/personal-zh/cards/dbs-funlife/index.html",
   );
+  // 和後端整頁確認的範圍一致。待確認的優惠內容可能已變，仍要逐筆核對。
+  const confirmable = (s) =>
+    offers.filter(
+      (o) =>
+        o.source === s.url &&
+        o.state === "已確認" &&
+        !o.personal &&
+        o.status !== "已到期",
+    );
+  // 讀不到官網、但該頁優惠都已手動確認時，回傳最早的確認時間。
+  const checkedByHand = (s) => {
+    const own = offers.filter(
+      (o) =>
+        o.source === s.url &&
+        !o.personal &&
+        !["已到期", "停用"].includes(o.status),
+    );
+    return (
+      s.enabled &&
+      s.error &&
+      own.every((o) => o.manual && o.status !== "待確認") &&
+      own.map((o) => o.verified).sort()[0]
+    );
+  };
+  const reward = (o) =>
+    (o.unit === "星展活利積分" ? dbsPoints(o.rate) : o.rate + "%") +
+    (o.fixed ? " + " + o.fixed : "");
   const pill = (s) => (
     <span className="pill" data-sort={s}>
-      {dot(["已確認", "已更新"].includes(s))}
+      {dot(["已確認", "已更新", "已手動確認"].includes(s))}
       {s}
     </span>
   );
@@ -345,7 +372,11 @@ function App() {
       M(null);
       await load();
       toast(
-        kind === "cards" && !data.id ? "已新增卡片，正在搜尋優惠" : "已儲存",
+        kind === "cards" && !data.id
+          ? "已新增卡片，正在搜尋優惠"
+          : kind.endsWith("/confirm")
+            ? "已確認整頁優惠，30 天內有效"
+            : "已儲存",
       );
       R(null);
       V(null);
@@ -1385,9 +1416,7 @@ function App() {
                     </small>
                   </span>,
                   group(o.group),
-                  (o.unit === "星展活利積分"
-                    ? dbsPoints(o.rate)
-                    : o.rate + "%") + (o.fixed ? " + " + o.fixed : ""),
+                  reward(o),
                   o.end || "待核對",
                   pill(o.status),
                   action("檢視", () => edit("offers", o)),
@@ -1465,10 +1494,19 @@ function App() {
                 </a>,
                 s.kind,
                 when(s.checked),
-                pill(
-                  !s.enabled
-                    ? "停用"
-                    : s.error || (s.checked ? "已更新" : "尚未擷取"),
+                checkedByHand(s) ? (
+                  <span data-sort="已手動確認">
+                    {pill("已手動確認")}
+                    <small className="sub">
+                      {when(checkedByHand(s))} · {s.error}
+                    </small>
+                  </span>
+                ) : (
+                  pill(
+                    !s.enabled
+                      ? "停用"
+                      : s.error || (s.checked ? "已更新" : "尚未擷取"),
+                  )
                 ),
                 <div className="actions">
                   {action("原文", () =>
@@ -1478,6 +1516,14 @@ function App() {
                   )}
                   {action("設定", () => edit("sources", s))}
                   {action("重試", () => refresh(s.id))}
+                  {!!confirmable(s).length &&
+                    action("整頁確認", () =>
+                      edit(
+                        `sources/${s.id}/confirm`,
+                        s,
+                        "整頁確認 · " + s.name,
+                      ),
+                    )}
                   {s.id === "dbs" &&
                     dbsRule &&
                     s.url === dbsRule.source &&
@@ -1696,6 +1742,18 @@ function App() {
                 offer={r}
                 openOffer={() => edit("offers", dbsRule, "核對一般消費積分")}
               />
+            )}
+            {k.endsWith("/confirm") && (
+              <div className="wide">
+                <p>
+                  請先開啟官網，核對下列回饋率和截止日都相同。確認後 30
+                  天內有效，不超過截止日。{openLink(r.url)}
+                </p>
+                <Table
+                  cols={["優惠", "回饋", "截止日"]}
+                  rows={confirmable(r).map((o) => [o.title, reward(o), o.end])}
+                />
+              </div>
             )}
             {k.startsWith("drop/") && (
               <p>刪除「{r.confirm}」並解除相關訂閱的卡片綁定？</p>
@@ -1964,7 +2022,9 @@ function App() {
                   ? "解析預覽"
                   : k.startsWith("drop/")
                     ? "確認刪除"
-                    : "儲存"}
+                    : k.endsWith("/confirm")
+                      ? `都相同，確認 ${confirmable(r).length} 筆`
+                      : "儲存"}
               </button>
             )}
           </footer>

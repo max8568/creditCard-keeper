@@ -99,6 +99,7 @@ class Offer(Model):
     state: Literal["已確認", "待確認", "停用"] = "待確認"
     locked: list[str] = []
     verified: str = Field(default_factory=stamp)
+    manual: bool = False
     personal: bool = False
     origin: str = ""
 

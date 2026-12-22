@@ -170,6 +170,18 @@ def check():
                     assert listed and all("國泰 CUBE" in r for r in listed), listed
                     page.go_back()
                     page.get_by_role("button", name="編輯").first.wait_for()
+                if i == 9:
+                    page.get_by_role("button", name="整頁確認").first.click()
+                    dialog = page.get_by_role("dialog")
+                    count = dialog.locator("tbody tr").count()
+                    assert count
+                    # 只看內容，不送出，以免更動使用者的核對日期。
+                    dialog.get_by_role("button", name=f"確認 {count} 筆").wait_for()
+                    page.screenshot(path=SCREENSHOTS / f"confirm-{scheme}.png")
+                    assert dialog.locator(".fields").evaluate(
+                        "e => e.scrollWidth <= e.clientWidth"
+                    )
+                    page.keyboard.press("Escape")
                 if i == 5:
                     rows = page.locator("tbody tr")
                     total = rows.count()

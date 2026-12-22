@@ -216,9 +216,14 @@ def draft(card, src, entry, item):
 def same_offer(old, new):
     if old.id == new.id:
         return True
-    if old.group != new.group or old.rate != new.rate or old.end != new.end:
+    if old.group != new.group or old.rate != new.rate:
         return False
-    if old.source != new.source and new.source not in old.note:
+    # Confirming an import fills in the end date and swaps in the bank's URL.
+    if new.end and old.end != new.end:
+        return False
+    if not (
+        old.id.startswith("auto-") or old.source == new.source or new.source in old.note
+    ):
         return False
     return key(new.title) in key(old.title) and old.area == new.area
 

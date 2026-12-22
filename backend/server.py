@@ -256,6 +256,7 @@ def offer(o: Offer):
     ):
         raise ValueError("來源包含敏感資訊")
     o.verified = stamp()
+    o.manual = True
     if (
         o.state == "已確認"
         and not o.personal
@@ -273,6 +274,29 @@ def source(s: Source):
     if old.get("url") != s.url:
         s.digest = s.checked = s.error = ""
     return store.put("sources", s)
+
+
+@api.post("/api/sources/{i}/confirm")
+def confirm(i: str):
+    """Renew what was already confirmed. Offers awaiting review still need a look each."""
+    src = store.get("sources", i)
+    if not src:
+        raise ValueError("找不到來源")
+    count = 0
+    with store.lock:
+        for o in store.offers():
+            if (
+                o.source == src["url"]
+                and o.state == "已確認"
+                and not o.personal
+                and status(o, now()) != "已到期"
+            ):
+                o.verified = stamp()
+                o.manual = True
+                store.put("offers", o)
+                count += 1
+    store.log("核對", f"{src['name']} · 整頁確認 {count} 筆")
+    return count
 
 
 @api.get("/api/text/{i}")
